@@ -16,16 +16,29 @@
 ## 2. Schema `user` — User & Gamification Service
 
 ### `user.app_user`
-Hồ sơ người dùng. Tên `app_user` vì `user` là từ khóa Postgres.
+Hồ sơ người dùng. `user-service` cấp UUID khi tạo tài khoản Questify. UUID này giữ nguyên khi người dùng liên kết hoặc đổi nhà cung cấp đăng nhập.
 
 | Cột | Kiểu | Ràng buộc | Ghi chú |
 | --- | --- | --- | --- |
-| id | uuid | PK | |
+| id | uuid | PK | ID cố định của tài khoản Questify |
 | email | varchar(255) | NOT NULL, UNIQUE | |
 | display_name | varchar(100) | NOT NULL | |
 | timezone | varchar(64) | NOT NULL | IANA, ví dụ `Asia/Ho_Chi_Minh` — BR-14 |
+| timezone_version | bigint | NOT NULL, default 1 | Tăng mỗi khi múi giờ thay đổi |
 | created_at | timestamptz | NOT NULL, default now() | |
 | updated_at | timestamptz | NOT NULL, default now() | |
+
+### `user.auth_identity`
+
+Ánh xạ danh tính OIDC đã xác thực tới tài khoản Questify.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+| --- | --- | --- | --- |
+| issuer | text | PK cùng `subject` | Claim `iss` |
+| subject | text | PK cùng `issuer` | Claim `sub` |
+| user_id | uuid | NOT NULL, FK → app_user(id) | Một tài khoản có thể có nhiều danh tính đăng nhập |
+
+Khi đổi nhà cung cấp, liên kết cặp `issuer` và `subject` mới với UUID hiện có sau khi xác minh quyền sở hữu tài khoản. Email không đủ để tự động liên kết.
 
 ### `user.user_progress`
 XP, Level, số dư Gold của người dùng.
@@ -70,6 +83,18 @@ Index: `(user_id, redeemed_at desc)`.
 ## 3. Schema `quest` — Quest Engine Service
 
 Các cột `user_id` ở schema này là **tham chiếu** tới `user.app_user(id)`, không đặt FK chéo schema (để tách DB sau).
+
+### `quest.user_settings`
+
+Bản sao múi giờ theo UUID nội bộ. `user-service` là nguồn dữ liệu chính.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+| --- | --- | --- | --- |
+| user_id | uuid | PK | Tham chiếu app_user |
+| timezone | varchar(64) | NOT NULL | Múi giờ IANA dùng để tính `today_local` |
+| timezone_version | bigint | NOT NULL | Phiên bản gần nhất nhận từ `user-service` |
+
+`quest-service` cập nhật bản sao khi nhận phiên bản mới hơn để sự kiện trùng hoặc đến muộn không ghi đè múi giờ mới. Khi chưa có bản sao, thao tác phụ thuộc ngày cần chờ đồng bộ và thử lại. Job xét quá hạn bỏ qua người dùng đó trong lượt hiện tại.
 
 ### `quest.category`
 Danh mục do người dùng tự tạo (BR-05 — chỉ phân loại, không ảnh hưởng thưởng).
@@ -125,7 +150,7 @@ Lần xuất hiện theo ngày — đơn vị người dùng hoàn thành (BR-18
 Ràng buộc: UNIQUE `(template_id, scheduled_date)` — một instance mỗi ngày mỗi template (BR-24).
 
 Index:
-- `(user_id, scheduled_date)` — "Quest active của ngày D" (BR-10).
+- `(user_id, scheduled_date)` — lấy toàn bộ instance được lên lịch trong ngày D (BR-10).
 - `(status, scheduled_date)` — quét instance quá hạn để auto-fail (BR-22).
 
 ### `quest.user_streak`
@@ -135,7 +160,8 @@ Trạng thái chuỗi hiện tại (BR-11, BR-12).
 | --- | --- | --- | --- |
 | user_id | uuid | PK | Tham chiếu app_user |
 | current_streak | int | NOT NULL, default 0, CHECK (current_streak >= 0) | BR-11 |
-| last_valid_date | date | NULL | Ngày hợp lệ gần nhất, để phát hiện liên tiếp/đứt |
+| last_valid_date | date | NULL | Ngày hợp lệ gần nhất |
+| last_finalized_date | date | NULL | Ngày đã chốt gần nhất, kể cả ngày không hợp lệ. Dùng để tiếp tục sau khi job gián đoạn và tránh chốt lại ngày cũ. |
 | updated_at | timestamptz | NOT NULL, default now() | |
 
 ## 4. Luồng sự kiện (Kafka)
@@ -143,13 +169,16 @@ Trạng thái chuỗi hiện tại (BR-11, BR-12).
 | Sự kiện | Phát bởi | Tiêu thụ bởi | Tác động |
 | --- | --- | --- | --- |
 | `QuestCompletedEvent(user_id, difficulty, xp, gold)` | quest-service (khi instance → COMPLETED) | user-service | Cộng XP/Gold `user_progress`, xử lý lên cấp (BR-03, BR-04) |
-| `StreakMilestoneReachedEvent(user_id, bonus_xp, bonus_gold)` | quest-service (khi chuỗi chạm mốc) | user-service | Cộng thưởng mốc (BR-12) |
+| `StreakMilestoneReachedEvent(user_id, scheduled_date, milestone, bonus_xp, bonus_gold)` | quest-service (khi chốt ngày đạt mốc) | user-service | Cộng thưởng một lần theo khóa `(user_id, scheduled_date, milestone)` (BR-12) |
+| `UserTimezoneChangedEvent(user_id, timezone, timezone_version)` | user-service (khi tạo hồ sơ hoặc cập nhật múi giờ) | quest-service | Tạo hoặc cập nhật `quest.user_settings` để tính `today_local` (BR-14, BR-15) |
 
-Streak tính ở quest-service vì phụ thuộc hoàn thành Quest; lắng nghe hoàn thành và job auto-fail (BR-22).
+Job nền của `quest-service` tính Streak sau khi ngày địa phương kết thúc (BR-11, BR-22).
 
 ## 5. Job nền
 
-- **Auto-fail (BR-22):** job quét định kỳ các `quest_instance` có `status = 'PENDING'` và `scheduled_date < today_local(user_timezone)`, đặt `status = 'FAILED'`. Chạy theo mốc chuyển ngày của từng múi giờ (ví dụ quét mỗi giờ). Việc đóng instance làm ngày đó không hợp lệ (BR-10) nên có thể làm đứt chuỗi.
+- Job dùng múi giờ trong `quest.user_settings` để tính `today_local`. Xử lý từng ngày đã kết thúc theo thứ tự, gồm cả ngày không có instance. Nếu job gián đoạn, xử lý bù các ngày còn thiếu sau `last_finalized_date`. Ngày đã chốt vẫn giữ nguyên khi đổi múi giờ.
+- Với mỗi người dùng và ngày cần chốt, khóa bản ghi `user_streak` và kiểm tra lại `last_finalized_date` trong transaction. Chuyển instance còn `PENDING` của ngày đó sang `FAILED`, xét toàn bộ instance theo BR-10, rồi cập nhật Streak và `last_finalized_date`.
+- Nếu đạt mốc, lưu dữ liệu cần để phát lại sự kiện thưởng trong cùng transaction cập nhật Streak. Khi sự kiện được giao lại, `user-service` phải chống cộng trùng theo khóa của mốc thưởng. Cấu trúc lưu và phát lại sự kiện sẽ được chốt trong thiết kế trao thưởng.
 
 ## 6. Ánh xạ luật nghiệp vụ → schema
 
@@ -159,7 +188,7 @@ Streak tính ở quest-service vì phụ thuộc hoàn thành Quest; lắng nghe
 | BR-04/05 | `quest_instance.xp_awarded`, `gold_awarded`, `difficulty_snapshot`; `category` |
 | BR-06/07/08/09 | `reward`, `reward_redemption` |
 | BR-10/11/12 | `quest_instance.scheduled_date` + `status`; `user_streak` |
-| BR-13/14/15 | `quest_instance.scheduled_date`, `completed_at`; `app_user.timezone` |
+| BR-13/14/15 | `quest_instance.scheduled_date`, `completed_at`, `app_user.timezone` và bản sao `quest.user_settings`. Cập nhật múi giờ không sửa ngày đã lên lịch hoặc lịch sử chuỗi. |
 | BR-16/17 | Không có cột undo; `reward_redemption` và instance COMPLETED bất biến |
 | BR-18..24 | `quest_template`, `quest_instance`, `category` |
 

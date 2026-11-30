@@ -75,16 +75,16 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 
 | ID | Luật |
 | --- | --- |
-| BR-10 | **Quest active của ngày D** = các instance có `scheduled_date == D` và chưa bị đóng. Một ngày D là **ngày hợp lệ** nếu D có ít nhất một Quest active **và** tất cả Quest active của D đã hoàn thành. Ngày không có Quest active nào là ngày **không hợp lệ**. |
-| BR-11 | Bộ đếm chuỗi (`current_streak`) tăng 1 cho mỗi ngày hợp lệ liên tiếp. Bất kỳ ngày không hợp lệ nào (không có Quest active, hoặc có nhưng không hoàn thành hết) đều đặt lại bộ đếm về 0 ngay. |
-| BR-12 | Thưởng mốc chuỗi: khi `current_streak` đạt 3 → thưởng thêm +50 XP / +20 Gold; khi đạt 7 → thưởng thêm +200 XP / +100 Gold, sau đó đặt lại bộ đếm về 0. Chu kỳ lặp lại từ đầu. Mỗi mốc chỉ thưởng một lần cho mỗi lần đạt. |
+| BR-10 | Ngày D hợp lệ khi có ít nhất một instance có `scheduled_date == D` và tất cả instance của ngày đó đều `COMPLETED`. Ngày trống hoặc còn instance chưa hoàn thành là ngày không hợp lệ. |
+| BR-11 | Hệ thống chốt ngày D sau khi ngày đó kết thúc theo múi giờ người dùng (`D < today_local`). Khi chốt, ngày hợp lệ tăng `current_streak` thêm 1, ngày không hợp lệ đặt bộ đếm về 0. Các ngày được chốt theo thứ tự và mỗi ngày chỉ được tính một lần. |
+| BR-12 | Khi chốt ngày, nếu `current_streak` đạt 3 thì ghi nhận +50 XP / +20 Gold. Nếu đạt 7 thì ghi nhận +200 XP / +100 Gold rồi đặt lại bộ đếm về 0 để bắt đầu chu kỳ mới. Mỗi mốc chỉ được trao một lần cho ngày đạt mốc, kể cả khi job chạy lại. |
 
 ### Luật xác định ngày và múi giờ
 
 | ID | Luật |
 | --- | --- |
 | BR-13 | Mỗi instance có `scheduled_date` (kiểu DATE) là ngày lịch mà instance thuộc về, cố định lúc sinh instance. Ngày của instance cho luật chuỗi (BR-10..12) luôn là `scheduled_date`, không bao giờ tính lại. Khi hoàn thành, lưu thêm `completed_at` (UTC instant) chỉ để lưu vết, không dùng để quyết định ngày. |
-| BR-14 | Hệ thống lưu `user_timezone`, chỉ dùng để tính `today_local` (ngày lịch hiện tại theo giờ người dùng). `today_local` dùng cho: (1) cho phép hoàn thành instance khi `scheduled_date == today_local` (BR-21); (2) phát hiện instance quá hạn để tự đóng (BR-22). |
+| BR-14 | Hệ thống dùng `user_timezone` để tính `today_local` (ngày lịch hiện tại theo giờ người dùng). Dùng ngày này để xác định instance được phép hoàn thành (BR-21), instance quá hạn (BR-22) và ngày đã kết thúc để chốt Streak (BR-11). |
 | BR-15 | Đổi `user_timezone` chỉ ảnh hưởng cách tính `today_local` từ lúc đổi trở đi. `scheduled_date` của các instance đã có không thay đổi; lịch sử chuỗi bất biến. |
 
 ### Luật hoàn thành Quest
@@ -100,9 +100,9 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 | --- | --- |
 | BR-18 | Quest được mô hình hóa thành `quest_template` (định nghĩa + quy tắc lặp) và `quest_instance` (mỗi ngày một bản ghi, có `scheduled_date` và trạng thái). Quest lặp lại sinh sẵn nhiều instance, mỗi `scheduled_date` một instance. Quest một lần là một instance duy nhất với `scheduled_date` riêng. Mỗi instance hoàn thành độc lập, không ảnh hưởng instance khác. |
 | BR-19 | Quest lặp lại **bắt buộc** có ngày kết thúc (hoặc số kỳ). Khoảng lặp cho mỗi lần tạo tối đa **1 năm**; vượt quá thì chặn. |
-| BR-20 | Chỉ Quest hằng ngày mới có thể duy trì chuỗi. Vì ngày trống làm đứt chuỗi (BR-11), Quest lặp theo tuần / tùy chỉnh và các ngày không có instance sẽ làm đứt chuỗi. Để giữ chuỗi, người dùng cần có ít nhất một Quest hằng ngày và hoàn thành mỗi ngày. |
+| BR-20 | Mọi instance được lên lịch trong ngày đều được xét theo BR-10, kể cả Quest một lần, hằng ngày, hằng tuần hoặc theo lịch tùy chỉnh. |
 | BR-21 | Chỉ cho phép hoàn thành instance có `scheduled_date == today_local`. Không cho hoàn thành sớm (instance tương lai) và không cho hoàn thành bù (instance quá hạn). |
-| BR-22 | Instance có `scheduled_date < today_local` mà chưa hoàn thành sẽ bị **tự động đánh dấu thất bại và đóng**. Việc tự đóng do một job nền thực hiện tại thời điểm chuyển ngày theo múi giờ người dùng. Instance đã đóng là không hợp lệ (BR-10) nên làm đứt chuỗi. |
+| BR-22 | Sau khi ngày địa phương kết thúc, job nền chuyển các instance quá hạn còn `PENDING` sang `FAILED` trước khi chốt Streak cho ngày đó. Instance `FAILED` khiến ngày đó không hợp lệ theo BR-10. |
 | BR-23 | Sửa hoặc xóa `quest_template` chỉ áp dụng cho các instance tương lai **chưa hoàn thành**. Instance đã hoàn thành là bất biến (BR-17). |
 | BR-24 | Mỗi instance chỉ hoàn thành một lần. MVP không hỗ trợ hoàn thành nhiều lần trong một ngày (ví dụ "uống nước 3 lần"). |
 
@@ -112,7 +112,7 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 2. Người dùng xác nhận rồi đánh dấu hoàn thành Quest và nhận phản hồi tức thì; XP và Gold được cập nhật đúng mức theo độ khó (BR-04). Thao tác không thể hoàn tác.
 3. Người dùng thấy XP, Level và số dư Gold hiện tại.
 4. Người dùng tạo được phần thưởng có giá Gold; khi đủ Gold và xác nhận thì đổi thành công, Gold bị trừ và lịch sử ghi lại; khi thiếu Gold thì thao tác đổi bị chặn. Bản ghi lịch sử không thể hoàn tác hay xóa.
-5. Người dùng giữ chuỗi ngày hợp lệ liên tục nhận thưởng mốc tại ngày thứ 3 và thứ 7 đúng mức ở BR-12; bỏ lỡ một ngày làm chuỗi về 0.
+5. Hoàn thành toàn bộ Quest trong ngày chưa làm tăng Streak ngay. Sau khi ngày địa phương kết thúc, hệ thống chốt ngày và ghi nhận thưởng ở mốc 3 và 7 theo BR-12. Ngày trống hoặc có Quest chưa hoàn thành đặt Streak về 0. Chạy lại job cho cùng ngày không tính lại Streak hoặc trao thưởng lần nữa.
 6. Người dùng đổi múi giờ: `scheduled_date` của các instance đã có không thay đổi và chuỗi quá khứ không thay đổi; chỉ cách tính `today_local` áp dụng múi giờ mới.
 7. Người dùng tạo Quest lặp lại hằng ngày trong 10 ngày: hệ thống sinh 10 instance, mỗi ngày một instance; hoàn thành instance nào chỉ xong instance đó.
 8. Người dùng không thể hoàn thành instance của ngày tương lai hay ngày đã qua; instance quá hạn chưa hoàn thành bị tự đóng và làm đứt chuỗi.
