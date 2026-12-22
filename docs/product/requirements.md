@@ -15,7 +15,7 @@ MVP gồm bốn nhóm chức năng:
 3. Nhận và theo dõi Gold.
 4. Tạo và đổi phần thưởng cá nhân bằng Gold.
 
-Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc giai đoạn sau.
+MVP chỉ hỗ trợ Quest một lần (`ONCE`). Lịch lặp lại, Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc giai đoạn sau.
 
 ## 3. Thuật ngữ
 
@@ -35,7 +35,7 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 | ID | Yêu cầu |
 | --- | --- |
 | Q-01 | Người dùng có thể tạo Quest với tên, độ khó Dễ / Trung bình / Khó và danh mục như học tập, thể chất hoặc tài chính. |
-| Q-02 | Người dùng có thể tạo Quest một lần hoặc Quest lặp lại (hằng ngày, hằng tuần, hoặc theo lịch tùy chỉnh) với ngày kết thúc bắt buộc. Quest lặp lại sinh nhiều instance theo lịch (BR-18, BR-19). |
+| Q-02 | Người dùng tạo Quest một lần với ngày thực hiện xác định. Hệ thống tự đặt `recurrenceRule = ONCE` và tạo đúng một instance; giao diện và API MVP không cho chọn hoặc thay đổi lịch lặp (BR-18). |
 | Q-03 | Người dùng đánh dấu hoàn thành Quest qua bước xác nhận bắt buộc (BR-16). Giao diện phản hồi sau khi lưu thành công; XP/Gold cập nhật bất đồng bộ sau khi sự kiện được xử lý. |
 
 ### XP và Level
@@ -94,13 +94,13 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 | BR-16 | Giao diện phải yêu cầu người dùng xác nhận trước khi đánh dấu hoàn thành Quest, kèm cảnh báo thao tác **không thể hoàn tác**. |
 | BR-17 | Lần hoàn thành Quest là bất biến trong MVP: không hỗ trợ hoàn tác (undo). XP, Gold và chuỗi đã trao không bị thu hồi. Hoàn tác thuộc phạm vi phát triển giai đoạn sau. |
 
-### Luật Quest lặp lại và instance
+### Luật Quest một lần và instance
 
 | ID | Luật |
 | --- | --- |
-| BR-18 | Quest được mô hình hóa thành `quest_template` (định nghĩa + quy tắc lặp) và `quest_instance` (mỗi ngày một bản ghi, có `scheduled_date` và trạng thái). Quest lặp lại sinh sẵn nhiều instance, mỗi `scheduled_date` một instance. Quest một lần là một instance duy nhất với `scheduled_date` riêng. Mỗi instance hoàn thành độc lập, không ảnh hưởng instance khác. |
-| BR-19 | Quest lặp lại **bắt buộc** có ngày kết thúc (hoặc số kỳ). Khoảng lặp cho mỗi lần tạo tối đa **1 năm**; vượt quá thì chặn. |
-| BR-20 | Mọi instance được lên lịch trong ngày đều được xét theo BR-10, kể cả Quest một lần, hằng ngày, hằng tuần hoặc theo lịch tùy chỉnh. |
+| BR-18 | Quest được mô hình hóa thành `quest_template` (định nghĩa) và `quest_instance` (ngày thực hiện và trạng thái). Trong MVP, mỗi template có `recurrenceRule = ONCE` và đúng một instance với `scheduled_date` đã chọn; không hỗ trợ tạo lịch lặp. |
+| BR-19 | Sau MVP: khi hỗ trợ Quest lặp lại, phải xác định ngày kết thúc hoặc số kỳ và giới hạn khoảng lặp tối đa 1 năm. Luật này chưa áp dụng cho Quest `ONCE` trong MVP. |
+| BR-20 | Mọi instance được lên lịch trong ngày đều được xét theo BR-10. Trong MVP, mỗi Quest chỉ tạo một instance. |
 | BR-21 | Chỉ cho phép hoàn thành instance có `scheduled_date == today_local`. Không cho hoàn thành sớm (instance tương lai) và không cho hoàn thành bù (instance quá hạn). |
 | BR-22 | Sau khi ngày địa phương kết thúc, job nền chuyển các instance quá hạn còn `PENDING` sang `FAILED` trước khi chốt Streak cho ngày đó. Instance `FAILED` khiến ngày đó không hợp lệ theo BR-10. |
 | BR-23 | Sửa hoặc xóa `quest_template` chỉ áp dụng cho các instance tương lai **chưa hoàn thành**. Instance đã hoàn thành là bất biến (BR-17). |
@@ -108,13 +108,13 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 
 ## 6. Tình huống cần nghiệm thu
 
-1. Người dùng tạo được Quest với độ khó, danh mục và lịch lặp lại mong muốn.
+1. Người dùng tạo được Quest một lần với độ khó, danh mục và ngày thực hiện; hệ thống đặt `ONCE` và tạo đúng một instance. Giao diện/API không cho chọn lịch lặp.
 2. Người dùng xác nhận rồi đánh dấu hoàn thành Quest. Sau khi transaction lưu Quest và sự kiện thưởng thành công, giao diện báo hoàn thành; không chờ Kafka hoặc `user-service`. XP/Gold có thể chưa đổi trong phản hồi này và cập nhật đúng mức sau khi `user-service` xử lý sự kiện (BR-04). Thao tác không thể hoàn tác.
 3. Người dùng thấy XP, Level và số dư Gold hiện tại.
 4. Người dùng tạo được phần thưởng có giá Gold; khi đủ Gold và xác nhận thì đổi thành công, Gold bị trừ và lịch sử ghi lại; khi thiếu Gold thì thao tác đổi bị chặn. Bản ghi lịch sử không thể hoàn tác hay xóa.
 5. Hoàn thành toàn bộ Quest trong ngày chưa làm tăng Streak ngay. Sau khi ngày địa phương kết thúc, hệ thống chốt ngày và ghi nhận thưởng ở mốc 3 và 7 theo BR-12. Ngày trống hoặc có Quest chưa hoàn thành đặt Streak về 0. Chạy lại job cho cùng ngày không tính lại Streak hoặc trao thưởng lần nữa.
 6. Người dùng đổi múi giờ: `scheduled_date` của các instance đã có không thay đổi và chuỗi quá khứ không thay đổi; chỉ cách tính `today_local` áp dụng múi giờ mới.
-7. Người dùng tạo Quest lặp lại hằng ngày trong 10 ngày: hệ thống sinh 10 instance, mỗi ngày một instance; hoàn thành instance nào chỉ xong instance đó.
+7. Người dùng tạo Quest cho một ngày trong tương lai: hệ thống chỉ sinh một instance cho ngày đó; yêu cầu tạo Quest lặp lại không được hỗ trợ trong MVP.
 8. Người dùng không thể hoàn thành instance của ngày tương lai hay ngày đã qua; instance quá hạn chưa hoàn thành bị tự đóng và làm đứt chuỗi.
 9. Kafka tạm gián đoạn khi hoàn thành Quest: trạng thái `COMPLETED` và sự kiện Outbox cùng được lưu. Kafka hoạt động lại thì job gửi sự kiện, người dùng nhận đúng một lần thưởng. Nếu transaction ghi Outbox thất bại, trạng thái Quest cũng rollback.
 10. Kafka giao lại cùng một sự kiện, kể cả sau khi consumer đã commit nhưng chưa xác nhận offset: XP/Gold không tăng thêm. Nếu cộng thưởng thất bại, dấu vết xử lý cũng rollback để lần thử lại vẫn cộng được.
@@ -124,6 +124,6 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 
 ## 7. Quyết định còn mở
 
-Toàn bộ luật nghiệp vụ cốt lõi của MVP đã được chốt (mục 5). Các mục còn lại thuộc giai đoạn sau: hoàn tác thao tác hoàn thành, hoàn thành nhiều lần trong ngày, và các tính năng xã hội (Guild, bảng xếp hạng, Boss).
+Các luật nghiệp vụ áp dụng cho MVP đã được chốt (mục 5); BR-19 được giữ để theo dõi giai đoạn sau. Lịch lặp lại, hoàn tác thao tác hoàn thành, hoàn thành nhiều lần trong ngày và các tính năng xã hội (Guild, bảng xếp hạng, Boss) thuộc giai đoạn sau.
 
 Transactional Outbox + Idempotent Consumer và chính sách lưu sự kiện đã duyệt, xem [mvp-discussion.md](../architecture/mvp-discussion.md). Cần rà phần schema hạ tầng trước migration và cụ thể hóa HTTP/event contract trước khi viết adapter. Các việc này không chặn khung dự án hoặc domain Java thuần.

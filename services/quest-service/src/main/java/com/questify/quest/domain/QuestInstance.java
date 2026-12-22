@@ -58,6 +58,26 @@ public final class QuestInstance {
         this.status = InstanceStatus.COMPLETED;
     }
 
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getTemplateId() {
+        return templateId;
+    }
+
+    public UUID getUserId() {
+        return userId;
+    }
+
+    public LocalDate getScheduledDate() {
+        return scheduledDate;
+    }
+
+    public Difficulty getDifficultySnapshot() {
+        return difficultySnapshot;
+    }
+
     public InstanceStatus getStatus() {
         return status;
     }

@@ -81,18 +81,18 @@ Các quy tắc này được phản ánh trong AGENTS.md §4.A để mọi agent
 
 ### 3.3 Mô hình domain — DDD (tactical)
 
-Toàn bộ luật nghiệp vụ BR-01..BR-24 nằm trong tầng `domain/` của hai service, không nằm ở controller hay adapter.
+Các luật nghiệp vụ áp dụng cho MVP nằm trong tầng `domain/` của hai service, không nằm ở controller hay adapter. BR-19 về lịch lặp được hoãn đến giai đoạn sau MVP.
 
 **quest-service**
 
 | Aggregate Root | Value Object bên trong | Luật canh giữ |
 | --- | --- | --- |
-| `QuestTemplate` | `Difficulty`, `RecurrenceRule`, `DateRange` | BR-18, BR-19 (bắt buộc ngày kết thúc, tối đa 1 năm, sinh instance) |
+| `QuestTemplate` | `Difficulty`, `RecurrenceRule`, `DateRange` | BR-18 (MVP chỉ `ONCE`, một ngày thực hiện và một instance); BR-19 dành cho giai đoạn hỗ trợ lặp lại |
 | `QuestInstance` | `Difficulty`, `InstanceStatus` | BR-21 (chỉ hoàn thành instance của hôm nay), BR-04 (gán XP/Gold) |
 | `UserStreak` | — | BR-11, BR-12 (tăng, đứt, mốc thưởng); `last_finalized_date` ghi ngày đã chốt gần nhất để xử lý bù và tránh tính lại |
 | `Category` | — | — |
 
-Domain service: `InstanceGenerator` (BR-18/19), `StreakPolicy` (BR-10/11/12).
+Domain service: `StreakPolicy` (BR-10/11/12). `InstanceGenerator` cho lịch lặp lại (BR-19) thuộc giai đoạn sau MVP.
 Domain event: `QuestCompleted`, `StreakMilestoneReached`.
 
 **user-service**
@@ -119,7 +119,7 @@ Nguyên tắc:
 - Mỗi service chỉ truy cập schema của mình. Tham chiếu domain khác bằng UUID, không FK chéo (xem [database-schema.md](./database-schema.md)).
 - Không gọi DB của service khác trực tiếp; trao đổi qua REST (đồng bộ) hoặc Kafka (bất đồng bộ).
 
-**Sinh instance (quest-service):** khi tạo template, sinh toàn bộ instance trong khoảng (tối đa 1 năm — BR-19) **đồng bộ, trong cùng transaction** tạo template. Nguyên tử (lỗi thì rollback cả template lẫn instance) và phản hồi ngay cho người dùng. Dùng batch insert (tối đa ~365 row/template hằng ngày) thay vì insert từng dòng.
+**Sinh instance (quest-service):** trong MVP, khi tạo template `ONCE`, tạo đúng một instance cho ngày thực hiện **đồng bộ, trong cùng transaction**. Nếu lưu template hoặc instance thất bại thì rollback cả hai. API tạo Quest không nhận quy tắc lặp; việc sinh nhiều instance theo lịch thuộc giai đoạn sau.
 
 ## 5. Giao tiếp
 
@@ -193,7 +193,7 @@ Dùng cho giao tiếp giữa domain độc lập, tránh phụ thuộc trực ti
 
 ## 10. Còn mở
 
-- Rà cột/index Outbox và processed event trong [database-schema.md](./database-schema.md) trước khi viết migration. Cơ chế và chính sách lưu đã duyệt; chưa có migration.
+- Schema MVP cho template, instance và Outbox đã chốt trong [database-schema.md](./database-schema.md). Rà `processed_event` và các bảng còn lại trước migration tương ứng; chưa có migration.
 - HTTP contract của lát cắt ONCE, tên topic/key Kafka, cách ánh xạ UUID qua ranh giới service và nguồn múi giờ ban đầu cần cụ thể hóa trước adapter tương ứng. Xem [mvp-discussion.md](./mvp-discussion.md).
 - Phiên bản cụ thể của Kafka, Redis, PostgreSQL image sẽ chốt khi dựng Docker Compose.
 - Cấu trúc realm/client Keycloak (tên realm, client id, roles) chốt khi cấu hình auth.

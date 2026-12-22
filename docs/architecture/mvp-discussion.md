@@ -1,14 +1,15 @@
 # Questify — Quyết định MVP và bước triển khai tiếp theo
 
-Ghi chú bàn giao cập nhật ngày 01/12/2026. Cơ chế trao thưởng và chính sách lưu sự kiện đã được duyệt. Đọc mục **Bước triển khai tiếp theo** để tiếp tục.
+Ghi chú bàn giao cập nhật ngày 22/12/2026. Cơ chế trao thưởng, chính sách lưu sự kiện và phạm vi Quest một lần cho MVP đã được duyệt. Đọc mục **Bước triển khai tiếp theo** để tiếp tục.
 
 ## Đã chốt
 
 - MVP gồm Quest, XP, Gold và đổi thưởng. MVP bắt đầu với hai service Spring Boot độc lập: `quest-service` và `user-service`.
+- MVP chỉ tạo Quest một lần: `QuestTemplate` mặc định `recurrenceRule = ONCE`, mỗi template có đúng một `QuestInstance`. Giao diện/API chưa cho chọn hoặc thay đổi lịch lặp.
 - Hoàn thành Quest cần xác nhận vì thao tác không thể hoàn tác.
 - `user-service` cấp UUID cố định cho tài khoản Questify. Danh tính OIDC (`iss` + `sub`) được liên kết với UUID này. Khi đổi nhà cung cấp đăng nhập, liên kết danh tính mới với tài khoản hiện có sau khi xác minh quyền sở hữu.
 - `user-service` quản lý múi giờ. `quest-service` tra bản sao múi giờ theo UUID để tính ngày địa phương và xử lý Quest quá hạn. Phiên bản múi giờ bảo vệ bản sao khỏi các sự kiện đến sai thứ tự.
-- Job của `quest-service` chốt Streak sau khi ngày địa phương kết thúc. Ngày hợp lệ có ít nhất một Quest instance và tất cả đều `COMPLETED`, bất kể lịch lặp. Ngày trống hoặc có Quest chưa hoàn thành đặt chuỗi về 0. Job xử lý các ngày theo thứ tự và chỉ tính mỗi ngày một lần. Mốc 3 thưởng 50 XP và 20 Gold. Mốc 7 thưởng 200 XP và 100 Gold rồi bắt đầu chu kỳ mới.
+- Job của `quest-service` chốt Streak sau khi ngày địa phương kết thúc. Ngày hợp lệ có ít nhất một Quest instance và tất cả đều `COMPLETED`. Ngày trống hoặc có Quest chưa hoàn thành đặt chuỗi về 0. Job xử lý các ngày theo thứ tự và chỉ tính mỗi ngày một lần. Mốc 3 thưởng 50 XP và 20 Gold. Mốc 7 thưởng 200 XP và 100 Gold rồi bắt đầu chu kỳ mới.
 
 UUID, múi giờ và luật Streak đã được ghi vào [thiết kế database](database-schema.md) và [yêu cầu sản phẩm](../product/requirements.md). [README](../../README.md) và [kiến trúc phần mềm](software-architecture.md) đã thống nhất MVP chạy hai service độc lập. [AGENTS.md](../../AGENTS.md) yêu cầu bước xác nhận khi hoàn thành Quest. `quest-service` tự khởi tạo `user_streak` khi nhận `UserTimezoneChangedEvent`; `user-service` chỉ ghi schema của mình. Tài liệu kiến trúc đã bổ sung sự kiện múi giờ, khóa chống trùng thưởng mốc và job chốt ngày sau auto-fail.
 
@@ -33,15 +34,15 @@ Ví dụ, hoàn thành một Quest mức Trung bình được 30 XP và 5 Gold:
 
 ## Bước triển khai tiếp theo
 
-Repo hiện mới có tài liệu, chưa có source code hoặc build. Có thể bắt đầu khung Maven multi-module, hai service độc lập và domain Java thuần. Không cần chốt toàn bộ giao diện hay các tính năng sau MVP trước bước này.
+Repo đã có khung Maven multi-module, hai service độc lập và các class domain Java thuần cho Quest `ONCE`. Bước tiếp theo là hoàn thiện lát cắt MVP; không cần chốt các tính năng sau MVP trước bước này.
 
-1. Rà và duyệt phần schema hạ tầng mới trong [thiết kế database](database-schema.md) trước khi viết migration Liquibase (AGENTS.md §5.1). Quyết định dùng Outbox đã duyệt; cấu trúc cột/index mới vẫn cần được rà trước migration.
+1. Schema MVP cho `quest_template`, `quest_instance` và hai bảng Outbox đã chốt trong [thiết kế database](database-schema.md). Rà các bảng còn lại, gồm `processed_event`, trước migration Liquibase tương ứng (AGENTS.md §5.1).
 2. Cụ thể hóa HTTP contract cho tạo Quest ONCE, hoàn thành instance và đọc tiến trình; chốt topic và envelope sự kiện trước khi viết adapter tương ứng.
 3. Khi tích hợp auth, xác định cách `quest-service` nhận UUID đã được ánh xạ từ danh tính OIDC và cách lấy múi giờ ban đầu. Không tin `user_id` do client tự khai để phân quyền.
 4. Chọn các phiên bản tương thích và cấu hình dev cho PostgreSQL, Kafka, Keycloak khi dựng môi trường. Đặt transaction bao quanh use case qua adapter/decorator hạ tầng để giữ `application` không import Spring.
 5. Hoàn thành lát cắt đầu tiên: **tạo Quest một lần → xác nhận hoàn thành → Outbox → Kafka → cộng XP/Gold đúng một lần**. Chứng minh bằng các ca lỗi/retry trong [yêu cầu sản phẩm](../product/requirements.md#6-tình-huống-cần-nghiệm-thu).
 
-Lịch CUSTOM/WEEKLY chi tiết, khởi tạo ngày chốt Streak đầu tiên, theme đăng nhập và các tính năng xã hội không chặn lát cắt ONCE. Chốt các chi tiết đó trước khi hiện thực phần tương ứng.
+Toàn bộ lịch lặp (DAILY/WEEKLY/CUSTOM) và các tính năng xã hội thuộc giai đoạn sau MVP. Chi tiết khởi tạo ngày chốt Streak đầu tiên và theme đăng nhập cần chốt trước khi hiện thực phần tương ứng.
 
 ### Prompt để mở lại cuộc thảo luận
 

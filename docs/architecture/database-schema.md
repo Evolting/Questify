@@ -1,6 +1,6 @@
 # Thiết kế Database — Questify MVP
 
-> Trạng thái: Bản thiết kế để rà trước khi viết migration (Liquibase). Đã duyệt Outbox + Idempotent Consumer và chính sách lưu sự kiện; phần cột/index hạ tầng mới bên dưới cần duyệt trước migration. Nguồn luật nghiệp vụ: [requirements.md](../product/requirements.md) (BR-01..BR-24).
+> Trạng thái: Đã chốt schema MVP `ONCE` cho `quest_template`, `quest_instance`, `quest.outbox_event` và `user.outbox_event`; chưa viết migration (Liquibase). Các bảng còn lại vẫn theo bản thiết kế và cần rà trước migration tương ứng. Nguồn luật nghiệp vụ: [requirements.md](../product/requirements.md) (BR-01..BR-24; BR-19 dành cho sau MVP).
 
 ## 1. Quyết định nền tảng
 
@@ -109,24 +109,22 @@ Danh mục do người dùng tự tạo (BR-05 — chỉ phân loại, không �
 Ràng buộc: UNIQUE `(user_id, name)`.
 
 ### `quest.quest_template`
-Khuôn Quest + quy tắc lặp (BR-18).
+Khuôn Quest một lần (`ONCE`, BR-18). Mỗi template có một ngày thực hiện và tối đa một instance.
 
 | Cột | Kiểu | Ràng buộc | Ghi chú |
 | --- | --- | --- | --- |
 | id | uuid | PK | |
 | user_id | uuid | NOT NULL | Tham chiếu app_user |
-| title | varchar(200) | NOT NULL | |
+| title | varchar(200) | NOT NULL, CHECK (length(btrim(title)) > 0) | Không cho tên rỗng hoặc chỉ có khoảng trắng |
 | difficulty | varchar(10) | NOT NULL, CHECK IN ('EASY','MEDIUM','HARD') | BR-04 |
 | category_id | uuid | NULL, FK → category(id) | BR-05 |
-| recurrence_type | varchar(10) | NOT NULL, CHECK IN ('ONCE','DAILY','WEEKLY','CUSTOM') | BR-18 |
-| recurrence_config | jsonb | NULL | WEEKLY: thứ trong tuần; CUSTOM: mỗi N ngày... |
+| recurrence_type | varchar(10) | NOT NULL, default 'ONCE', CHECK (recurrence_type = 'ONCE') | MVP chỉ hỗ trợ Quest một lần |
 | start_date | date | NOT NULL | |
-| end_date | date | NULL | Bắt buộc khi recurrence_type ≠ ONCE — BR-19 |
 | is_active | boolean | NOT NULL, default true | Sửa/xóa mềm — BR-23 |
 | created_at | timestamptz | NOT NULL, default now() | |
 | updated_at | timestamptz | NOT NULL, default now() | |
 
-Ràng buộc nghiệp vụ (kiểm ở tầng ứng dụng): recurrence_type ≠ ONCE thì end_date NOT NULL và (end_date − start_date) ≤ 1 năm (BR-19).
+Ràng buộc MVP: domain tự đặt `recurrenceRule = ONCE`, adapter lưu `recurrence_type = ONCE`, API không nhận quy tắc lặp. `recurrence_config` và `end_date` không thuộc schema MVP; khi hỗ trợ lịch lặp sau MVP sẽ thêm chúng, mở rộng CHECK và áp dụng BR-19 bằng migration mới.
 
 Index: `(user_id, is_active)`.
 
@@ -147,7 +145,7 @@ Lần xuất hiện theo ngày — đơn vị người dùng hoàn thành (BR-18
 | created\_at          | timestamptz | NOT NULL, default now()                                                |                                                  |
 | updated\_at          | timestamptz | NOT NULL, default now()                                                |                                                  |
 
-Ràng buộc: UNIQUE `(template_id, scheduled_date)` — một instance mỗi ngày mỗi template (BR-24).
+Ràng buộc: UNIQUE `(template_id)` — mỗi template có tối đa một instance trong MVP (BR-18). CHECK trạng thái/thưởng: `COMPLETED` yêu cầu `xp_awarded`, `gold_awarded`, `completed_at` đều NOT NULL; `PENDING` hoặc `FAILED` yêu cầu cả ba trường đều NULL. Khi tạo Quest, `quest_instance.user_id` và `scheduled_date` phải khớp `quest_template.user_id` và `start_date`; template và instance được lưu trong cùng transaction. Khi hỗ trợ lịch lặp, migration sẽ thay UNIQUE `(template_id)` bằng UNIQUE `(template_id, scheduled_date)`.
 
 Index:
 - `(user_id, scheduled_date)` — lấy toàn bộ instance được lên lịch trong ngày D (BR-10).
@@ -176,7 +174,7 @@ Job nền của `quest-service` tính Streak sau khi ngày địa phương kết
 
 ### 4.1 Transactional Outbox — `quest.outbox_event` và `user.outbox_event`
 
-Mỗi service sở hữu một bảng Outbox trong schema của mình. `quest-service` ghi sự kiện hoàn thành và thưởng Streak; `user-service` ghi sự kiện tạo/cập nhật múi giờ. Bảng dưới đây là cấu trúc hạ tầng đề xuất để duyệt trước migration.
+Mỗi service sở hữu một bảng Outbox độc lập trong schema của mình. `quest-service` ghi sự kiện hoàn thành và thưởng Streak; `user-service` ghi sự kiện tạo/cập nhật múi giờ. Cả hai bảng dùng cấu trúc MVP đã chốt dưới đây.
 
 | Cột | Kiểu | Ràng buộc | Ghi chú |
 | --- | --- | --- | --- |
@@ -186,7 +184,7 @@ Mỗi service sở hữu một bảng Outbox trong schema của mình. `quest-se
 | occurred_at | timestamptz | NOT NULL | Thời điểm xảy ra sự kiện; giữ nguyên khi gửi lại |
 | published_at | timestamptz | NULL | Chỉ ghi sau khi Kafka xác nhận gửi thành công |
 
-Index đề xuất:
+Index MVP:
 - `(occurred_at, event_id)` WHERE `published_at IS NULL` — đọc các sự kiện chưa gửi.
 - `(published_at)` WHERE `published_at IS NOT NULL` — dọn các sự kiện đã gửi quá hạn lưu.
 
@@ -231,12 +229,12 @@ Lưu dấu vết các sự kiện thưởng đã xử lý; không lưu payload. 
 | BR-10/11/12 | `quest_instance.scheduled_date` + `status`; `user_streak` |
 | BR-13/14/15 | `quest_instance.scheduled_date`, `completed_at`, `app_user.timezone` và bản sao `quest.user_settings`. Cập nhật múi giờ không sửa ngày đã lên lịch hoặc lịch sử chuỗi. |
 | BR-16/17 | Không có cột undo; `reward_redemption` và instance COMPLETED bất biến |
-| BR-18..24 | `quest_template`, `quest_instance`, `category` |
+| BR-18, BR-20..24 | `quest_template`, `quest_instance`, `category`; BR-19 dành cho sau MVP |
 
 ## 7. Quyết định và giả định
 
-1. **Đã chốt:** mọi `quest_instance` bắt buộc thuộc một `quest_template` (`template_id` NOT NULL). Quest một lần (ONCE) vẫn tạo một template (recurrence_type = ONCE) và đúng một instance. Template giữ phần định nghĩa; instance giữ trạng thái theo ngày.
-2. **Đã chốt:** `recurrence_config` là một cột jsonb linh hoạt cho MVP; hình dạng JSON cụ thể của WEEKLY/CUSTOM sẽ định nghĩa khi hiện thực lịch tùy chỉnh.
-3. **Đã chốt:** sinh toàn bộ instance ngay lúc tạo template, tối đa 1 năm (BR-19).
+1. **Đã chốt cho MVP:** mọi `quest_instance` bắt buộc thuộc một `quest_template` (`template_id` NOT NULL, UNIQUE). Mỗi Quest `ONCE` tạo đúng một template và một instance trong cùng transaction. Template giữ phần định nghĩa; instance giữ trạng thái theo ngày.
+2. **Đã chốt cho MVP:** `recurrence_type` chỉ nhận `ONCE` và có default `ONCE`; chưa có `recurrence_config` hoặc `end_date`. Lịch DAILY/WEEKLY/CUSTOM và BR-19 cần migration riêng sau MVP.
+3. **Đã chốt cho MVP:** `quest.outbox_event` và `user.outbox_event` có cùng cấu trúc, mỗi service chỉ ghi bảng của mình. Sự kiện và thay đổi nghiệp vụ được lưu cùng transaction; `event_id` giữ nguyên khi gửi lại.
 4. **Đã chốt:** `user_streak` và `category` đặt ở schema `quest`.
 5. **Đã chốt:** không đồng bộ hóa cột audit giữa các bảng. Mỗi bảng khai báo `created_at` / `updated_at` theo đúng nhu cầu của nó (ví dụ `user_progress` và `user_streak` chỉ có `updated_at`; `reward_redemption` chỉ có `redeemed_at` vì bất biến — BR-09). Phía JPA có thể dùng `@MappedSuperclass` + JPA Auditing cho nhóm bảng có đủ cả hai cột, nhưng đó là chi tiết của `adapters/out/persistence`, không áp đặt lên schema hay domain.

@@ -19,7 +19,7 @@ Questify có hai mục tiêu chính:
 ### 1. ⚔️ Hệ thống Quest (thói quen và công việc)
 * **Quest:** Thói quen hoặc công việc với các mức độ khó (Dễ, Trung bình, Khó).
 * **Danh mục:** Gắn Quest với từng lĩnh vực (ví dụ: lập trình, thể chất, tài chính).
-* **Lặp lại:** Lên lịch hằng ngày, hằng tuần hoặc theo lịch tùy chỉnh.
+* **MVP:** Mỗi Quest được tạo một lần cho một ngày xác định; lịch lặp lại thuộc giai đoạn sau.
 
 ### 2. 🌳 Cây kỹ năng và lên cấp (hệ thống XP)
 * **Điểm kinh nghiệm (XP):** Nhận được khi hoàn thành Quest.
@@ -77,7 +77,7 @@ Questify có hai mục tiêu chính:
    * *Cơ sở dữ liệu:* PostgreSQL
 
 2. **Quest Engine Service**
-   * Xử lý việc tạo Quest, quy trình hoàn thành và lịch lặp lại.
+   * Xử lý việc tạo và hoàn thành Quest một lần trong MVP; lịch lặp lại thuộc giai đoạn sau.
    * *Cơ sở dữ liệu:* PostgreSQL
 
 3. **Social & Guild Service**
@@ -120,4 +120,4 @@ Questify có hai mục tiêu chính:
 
 ## Trạng thái triển khai
 
-Repo hiện có tài liệu thiết kế, chưa có source code hoặc build. Các quyết định MVP và chính sách lưu sự kiện đã được ghi tại [mvp-discussion.md](docs/architecture/mvp-discussion.md). Bước tiếp theo là dựng khung hai service và lát cắt Quest ONCE; rà schema hạ tầng trước migration Liquibase.
+Repo đã có tài liệu thiết kế, khung Maven multi-module và các class domain cho Quest ONCE. Các quyết định MVP và chính sách lưu sự kiện được ghi tại [mvp-discussion.md](docs/architecture/mvp-discussion.md). Bước tiếp theo là hoàn thiện lát cắt tạo/hoàn thành Quest một lần; rà schema hạ tầng trước migration Liquibase.
