@@ -29,7 +29,7 @@ File này chứa toàn bộ các chỉ dẫn, quy tắc và nguyên tắc bắt 
   * Trạng thái thành công/Thất bại: Emerald Green / Crimson Red.
 * **UX Principles:** 
   * Tương tác phản hồi tức thì (Instant feedback): Có hiệu ứng animation nhỏ (confetti, thanh XP nảy lên) khi complete Quest.
-  * Tránh rườm rà: Thao tác đánh dấu hoàn thành Quest không quá 1 tap/click.
+  * Tránh rườm rà: Luồng hoàn thành Quest phải có bước xác nhận, kèm cảnh báo thao tác không thể hoàn tác (BR-16). Giữ các thao tác còn lại ngắn gọn.
 
 ---
 
@@ -57,7 +57,9 @@ File này chứa toàn bộ các chỉ dẫn, quy tắc và nguyên tắc bắt 
    * Hai aggregate khác nhau tham chiếu nhau bằng **id**, không ôm object.
 3. **Xử lý Bất đồng bộ & Microservices:**
    * Dùng **Kafka Events** cho giao tiếp inter-service giữa các domain độc lập (VD: `QuestCompletedEvent`).
-   * Sử dụng `@Transactional` chính xác tại tầng `application` (use case). Xử lý Exception tập trung tại `@RestControllerAdvice`.
+   * Dùng **Transactional Outbox**: thay đổi nghiệp vụ và sự kiện được ghi cùng transaction local; job thuộc service gửi Kafka và giữ nguyên `event_id` khi retry. Cộng thưởng dùng **Idempotent Consumer**, ghi `(consumer_name, event_id)` và cập nhật XP/Gold cùng transaction.
+   * Dọn Outbox hằng ngày, theo từng lô nhỏ, chỉ xóa bản ghi có `published_at` cũ hơn 7 ngày (thời hạn cấu hình được). Không xóa sự kiện chưa gửi thành công. MVP không tự động xóa `processed_event`; chỉ lưu `consumer_name`, `event_id`, `processed_at`.
+   * Đặt ranh giới transaction bao quanh use case bằng adapter/decorator hạ tầng Spring; `application` vẫn không import Spring. Xử lý Exception tập trung tại `@RestControllerAdvice`.
 4. **Code Style:**
    * Java 21 (ưu tiên dùng `record`, `var` đúng chỗ, Pattern Matching).
    * Tuân thủ Naming convention: CamelCase cho biến/hàm, PascalCase cho Class, SNAKE_CASE cho Constants.

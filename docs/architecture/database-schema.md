@@ -1,17 +1,17 @@
 # Thiết kế Database — Questify MVP
 
-> Trạng thái: Bản thiết kế để chốt trước khi viết migration (Liquibase). Nguồn luật nghiệp vụ: [requirements.md](../product/requirements.md) (BR-01..BR-24).
+> Trạng thái: Bản thiết kế để rà trước khi viết migration (Liquibase). Đã duyệt Outbox + Idempotent Consumer và chính sách lưu sự kiện; phần cột/index hạ tầng mới bên dưới cần duyệt trước migration. Nguồn luật nghiệp vụ: [requirements.md](../product/requirements.md) (BR-01..BR-24).
 
 ## 1. Quyết định nền tảng
 
 | Hạng mục | Lựa chọn |
 | --- | --- |
 | CSDL | PostgreSQL |
-| Bố trí MVP | Một database, hai schema: `user` và `quest`. Không FK chéo schema; tham chiếu domain khác chỉ bằng UUID. Dễ tách thành hai database khi lên microservice. Gamification (streak, XP, Gold) để `user_streak` ở schema `quest` vì phụ thuộc hoàn thành Quest. |
+| Bố trí MVP | Hai service độc lập, dùng một database với hai schema: `user` và `quest`. Không FK chéo schema; tham chiếu domain khác chỉ bằng UUID. Có thể tách database sau mà không đổi ranh giới service. `user_streak` ở schema `quest` vì phụ thuộc hoàn thành Quest. |
 | Khóa chính | UUID (`gen_random_uuid()` / `uuid_generate_v4()`). |
 | Enum | Lưu bằng `varchar` kèm ràng buộc `CHECK`. Không dùng native PG enum (để portable và dễ thêm giá trị). |
 | Thời gian | `timestamptz` cho mốc thời gian thật; `date` cho ngày lịch. |
-| Migration | Liquibase, changelog định dạng **YAML**. Đặt **theo từng service**: changelog schema `user` ở `services/user-service`, schema `quest` ở `services/quest-service` (mỗi service sở hữu schema của mình, tách sạch khi lên microservice). Viết sau khi schema này được chốt (AGENTS.md §5.1). |
+| Migration | Liquibase, changelog định dạng **YAML**. Đặt **theo từng service**: changelog schema `user` ở `services/user-service`, schema `quest` ở `services/quest-service` (mỗi service sở hữu schema của mình). Viết sau khi schema này được chốt (AGENTS.md §5.1). |
 
 ## 2. Schema `user` — User & Gamification Service
 
@@ -170,15 +170,56 @@ Trạng thái chuỗi hiện tại (BR-11, BR-12).
 | --- | --- | --- | --- |
 | `QuestCompletedEvent(user_id, difficulty, xp, gold)` | quest-service (khi instance → COMPLETED) | user-service | Cộng XP/Gold `user_progress`, xử lý lên cấp (BR-03, BR-04) |
 | `StreakMilestoneReachedEvent(user_id, scheduled_date, milestone, bonus_xp, bonus_gold)` | quest-service (khi chốt ngày đạt mốc) | user-service | Cộng thưởng một lần theo khóa `(user_id, scheduled_date, milestone)` (BR-12) |
-| `UserTimezoneChangedEvent(user_id, timezone, timezone_version)` | user-service (khi tạo hồ sơ hoặc cập nhật múi giờ) | quest-service | Tạo hoặc cập nhật `quest.user_settings` để tính `today_local` (BR-14, BR-15) |
+| `UserTimezoneChangedEvent(user_id, timezone, timezone_version)` | user-service (khi tạo hồ sơ hoặc cập nhật múi giờ) | quest-service | Tạo hoặc cập nhật `quest.user_settings`; khởi tạo `quest.user_streak` nếu chưa có (BR-14, BR-15) |
 
 Job nền của `quest-service` tính Streak sau khi ngày địa phương kết thúc (BR-11, BR-22).
+
+### 4.1 Transactional Outbox — `quest.outbox_event` và `user.outbox_event`
+
+Mỗi service sở hữu một bảng Outbox trong schema của mình. `quest-service` ghi sự kiện hoàn thành và thưởng Streak; `user-service` ghi sự kiện tạo/cập nhật múi giờ. Bảng dưới đây là cấu trúc hạ tầng đề xuất để duyệt trước migration.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+| --- | --- | --- | --- |
+| event_id | uuid | PK | Cấp một lần khi tạo sự kiện; giữ nguyên khi retry/replay |
+| event_type | varchar(100) | NOT NULL | Tên loại sự kiện trong bảng trên |
+| payload | jsonb | NOT NULL | Dữ liệu sự kiện; `user_id` là UUID nội bộ |
+| occurred_at | timestamptz | NOT NULL | Thời điểm xảy ra sự kiện; giữ nguyên khi gửi lại |
+| published_at | timestamptz | NULL | Chỉ ghi sau khi Kafka xác nhận gửi thành công |
+
+Index đề xuất:
+- `(occurred_at, event_id)` WHERE `published_at IS NULL` — đọc các sự kiện chưa gửi.
+- `(published_at)` WHERE `published_at IS NOT NULL` — dọn các sự kiện đã gửi quá hạn lưu.
+
+Quy tắc transaction và gửi lại:
+- Ghi thay đổi nghiệp vụ và Outbox trong cùng transaction local. Lỗi một phần thì rollback cả hai. Request hoàn thành không trực tiếp gửi Kafka.
+- Job của service gửi các bản ghi chưa có `published_at` lên Kafka. Envelope gồm `event_id`, `event_type`, `occurred_at` và `payload`; topic/key cụ thể được chốt trước khi viết adapter. Các trường trong bảng sự kiện là nội dung payload.
+- Kafka đã nhận nhưng job dừng trước khi lưu `published_at` thì lần chạy sau có thể gửi trùng. Không tạo `event_id` mới cho lần gửi lại.
+- Hai yêu cầu hoàn thành đồng thời chỉ được chuyển một instance từ `PENDING` sang `COMPLETED` một lần. Yêu cầu lặp trả kết quả đã lưu, không ghi thêm sự kiện, kể cả khi bản ghi Outbox cũ đã được dọn.
+- Với thưởng Streak, một khóa nghiệp vụ `(user_id, scheduled_date, milestone)` chỉ tạo một sự kiện. Khóa `user_streak` và kiểm tra `last_finalized_date` nằm cùng transaction ghi sự kiện.
+
+**Chính sách đã duyệt:** job dọn hằng ngày, xóa theo từng lô nhỏ bản ghi có `published_at` cũ hơn 7 ngày. Thời hạn cấu hình được và tính từ `published_at`, không phải `occurred_at`. Không xóa bản ghi chưa gửi thành công. Bảng Outbox không phải kho lưu trữ lịch sử lâu dài.
+
+### 4.2 Idempotent Consumer — `user.processed_event`
+
+Lưu dấu vết các sự kiện thưởng đã xử lý; không lưu payload. Cấu trúc hạ tầng đề xuất để duyệt trước migration:
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+| --- | --- | --- | --- |
+| consumer_name | varchar(100) | PK cùng `event_id` | Tên logic ổn định của handler, không phải ID instance |
+| event_id | uuid | PK cùng `consumer_name` | ID từ envelope của sự kiện |
+| processed_at | timestamptz | NOT NULL, default now() | Thời điểm xử lý thành công |
+
+- Trong cùng transaction, insert khóa chống trùng rồi cập nhật `user_progress`. Chỉ giao dịch insert thành công mới cộng thưởng; khóa trùng được bỏ qua. Nếu cập nhật số dư thất bại, insert cũng rollback để Kafka có thể giao lại.
+- Đồng bộ cập nhật `user_progress` để hai sự kiện khác ID cùng đến không làm mất XP/Gold của nhau. Chỉ xác nhận Kafka offset sau khi database commit.
+- **Chính sách đã duyệt:** MVP không tự động xóa các bản ghi này. Việc giới hạn thời gian lưu cần một quyết định riêng về giới hạn retry/replay hoặc chuyển khóa chống trùng sang lịch sử trao thưởng bền vững.
+- `quest-service` xử lý sự kiện múi giờ bằng so sánh `timezone_version`; sự kiện trùng/cũ không cập nhật lại múi giờ hoặc reset Streak. Không cần thêm bảng processed event cho luồng này trong MVP.
 
 ## 5. Job nền
 
 - Job dùng múi giờ trong `quest.user_settings` để tính `today_local`. Xử lý từng ngày đã kết thúc theo thứ tự, gồm cả ngày không có instance. Nếu job gián đoạn, xử lý bù các ngày còn thiếu sau `last_finalized_date`. Ngày đã chốt vẫn giữ nguyên khi đổi múi giờ.
 - Với mỗi người dùng và ngày cần chốt, khóa bản ghi `user_streak` và kiểm tra lại `last_finalized_date` trong transaction. Chuyển instance còn `PENDING` của ngày đó sang `FAILED`, xét toàn bộ instance theo BR-10, rồi cập nhật Streak và `last_finalized_date`.
-- Nếu đạt mốc, lưu dữ liệu cần để phát lại sự kiện thưởng trong cùng transaction cập nhật Streak. Khi sự kiện được giao lại, `user-service` phải chống cộng trùng theo khóa của mốc thưởng. Cấu trúc lưu và phát lại sự kiện sẽ được chốt trong thiết kế trao thưởng.
+- Nếu đạt mốc, ghi `StreakMilestoneReachedEvent` vào `quest.outbox_event` trong cùng transaction cập nhật Streak. Job gửi lại giữ nguyên `event_id`; `user-service` dùng `user.processed_event` để không cộng lại thưởng.
+- Job gửi Outbox và job dọn Outbox thuộc từng service; job chốt Streak chỉ thuộc `quest-service`. Dọn Outbox không xóa dấu vết trong `user.processed_event`.
 
 ## 6. Ánh xạ luật nghiệp vụ → schema
 

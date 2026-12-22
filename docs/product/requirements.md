@@ -1,6 +1,6 @@
 # Yêu cầu sản phẩm Questify — MVP
 
-> Trạng thái: Bản nháp để chốt luật nghiệp vụ. Nguồn: `README.md`, `AGENTS.md` và phạm vi MVP đã thống nhất.
+> Trạng thái: Luật nghiệp vụ MVP và cơ chế trao thưởng bất đồng bộ đã chốt. Nguồn: `README.md`, `AGENTS.md` và phạm vi MVP đã thống nhất.
 
 ## 1. Mục tiêu
 
@@ -36,7 +36,7 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 | --- | --- |
 | Q-01 | Người dùng có thể tạo Quest với tên, độ khó Dễ / Trung bình / Khó và danh mục như học tập, thể chất hoặc tài chính. |
 | Q-02 | Người dùng có thể tạo Quest một lần hoặc Quest lặp lại (hằng ngày, hằng tuần, hoặc theo lịch tùy chỉnh) với ngày kết thúc bắt buộc. Quest lặp lại sinh nhiều instance theo lịch (BR-18, BR-19). |
-| Q-03 | Người dùng có thể đánh dấu hoàn thành Quest bằng một lần chạm hoặc nhấp, sau bước xác nhận (BR-16). Giao diện phản hồi ngay sau thao tác. |
+| Q-03 | Người dùng đánh dấu hoàn thành Quest qua bước xác nhận bắt buộc (BR-16). Giao diện phản hồi sau khi lưu thành công; XP/Gold cập nhật bất đồng bộ sau khi sự kiện được xử lý. |
 
 ### XP và Level
 
@@ -109,14 +109,21 @@ Guild, bảng xếp hạng, đánh Boss và các tính năng xã hội thuộc g
 ## 6. Tình huống cần nghiệm thu
 
 1. Người dùng tạo được Quest với độ khó, danh mục và lịch lặp lại mong muốn.
-2. Người dùng xác nhận rồi đánh dấu hoàn thành Quest và nhận phản hồi tức thì; XP và Gold được cập nhật đúng mức theo độ khó (BR-04). Thao tác không thể hoàn tác.
+2. Người dùng xác nhận rồi đánh dấu hoàn thành Quest. Sau khi transaction lưu Quest và sự kiện thưởng thành công, giao diện báo hoàn thành; không chờ Kafka hoặc `user-service`. XP/Gold có thể chưa đổi trong phản hồi này và cập nhật đúng mức sau khi `user-service` xử lý sự kiện (BR-04). Thao tác không thể hoàn tác.
 3. Người dùng thấy XP, Level và số dư Gold hiện tại.
 4. Người dùng tạo được phần thưởng có giá Gold; khi đủ Gold và xác nhận thì đổi thành công, Gold bị trừ và lịch sử ghi lại; khi thiếu Gold thì thao tác đổi bị chặn. Bản ghi lịch sử không thể hoàn tác hay xóa.
 5. Hoàn thành toàn bộ Quest trong ngày chưa làm tăng Streak ngay. Sau khi ngày địa phương kết thúc, hệ thống chốt ngày và ghi nhận thưởng ở mốc 3 và 7 theo BR-12. Ngày trống hoặc có Quest chưa hoàn thành đặt Streak về 0. Chạy lại job cho cùng ngày không tính lại Streak hoặc trao thưởng lần nữa.
 6. Người dùng đổi múi giờ: `scheduled_date` của các instance đã có không thay đổi và chuỗi quá khứ không thay đổi; chỉ cách tính `today_local` áp dụng múi giờ mới.
 7. Người dùng tạo Quest lặp lại hằng ngày trong 10 ngày: hệ thống sinh 10 instance, mỗi ngày một instance; hoàn thành instance nào chỉ xong instance đó.
 8. Người dùng không thể hoàn thành instance của ngày tương lai hay ngày đã qua; instance quá hạn chưa hoàn thành bị tự đóng và làm đứt chuỗi.
+9. Kafka tạm gián đoạn khi hoàn thành Quest: trạng thái `COMPLETED` và sự kiện Outbox cùng được lưu. Kafka hoạt động lại thì job gửi sự kiện, người dùng nhận đúng một lần thưởng. Nếu transaction ghi Outbox thất bại, trạng thái Quest cũng rollback.
+10. Kafka giao lại cùng một sự kiện, kể cả sau khi consumer đã commit nhưng chưa xác nhận offset: XP/Gold không tăng thêm. Nếu cộng thưởng thất bại, dấu vết xử lý cũng rollback để lần thử lại vẫn cộng được.
+11. Hai yêu cầu hoàn thành cùng instance đến đồng thời hoặc gửi lại sau đó: chỉ một chuyển trạng thái và một sự kiện thưởng được tạo. Hai sự kiện thưởng khác nhau cùng đến không làm mất cập nhật số dư của nhau.
+12. Job chốt Streak chạy lại hoặc chạy đồng thời: mỗi mốc chỉ tạo một lần thưởng. Publisher dừng sau khi Kafka nhận nhưng trước khi lưu `published_at`: lần gửi lại giữ nguyên `event_id`, consumer không cộng lại thưởng.
+13. Job dọn Outbox chạy hằng ngày: chỉ xóa bản ghi đã gửi có `published_at` cũ hơn 7 ngày. Bản ghi chưa gửi, kể cả đã tồn tại hơn 7 ngày, vẫn được giữ. `processed_event` không bị tự động xóa trong MVP.
 
 ## 7. Quyết định còn mở
 
 Toàn bộ luật nghiệp vụ cốt lõi của MVP đã được chốt (mục 5). Các mục còn lại thuộc giai đoạn sau: hoàn tác thao tác hoàn thành, hoàn thành nhiều lần trong ngày, và các tính năng xã hội (Guild, bảng xếp hạng, Boss).
+
+Transactional Outbox + Idempotent Consumer và chính sách lưu sự kiện đã duyệt, xem [mvp-discussion.md](../architecture/mvp-discussion.md). Cần rà phần schema hạ tầng trước migration và cụ thể hóa HTTP/event contract trước khi viết adapter. Các việc này không chặn khung dự án hoặc domain Java thuần.

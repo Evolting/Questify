@@ -92,7 +92,7 @@ Questify có hai mục tiêu chính:
 ## 🛠️ Mục tiêu DevOps và hạ tầng
 
 * **Đóng gói bằng container:** Dùng Docker cho tất cả service Spring Boot và ứng dụng frontend.
-* **Kiến trúc hướng sự kiện:** Dùng **Apache Kafka** hoặc **RabbitMQ** để giảm sự phụ thuộc trực tiếp trong giao tiếp giữa các service (ví dụ: `QuestCompletedEvent`).
+* **Kiến trúc hướng sự kiện:** Dùng **Apache Kafka** cho giao tiếp giữa các service (ví dụ: `QuestCompletedEvent`). MVP dùng Transactional Outbox + Idempotent Consumer để gửi lại an toàn và không cộng trùng XP/Gold.
 * **API Gateway và bảo mật:** Dùng **Spring Cloud Gateway** với mô hình bảo mật **OAuth2 / JWT**.
 * **Điều phối:** Triển khai bằng **Kubernetes** (Minikube/k3s) với Horizontal Pod Autoscaling (HPA).
 * **Quy trình CI/CD:** Tự động hóa kiểm thử, xây dựng Docker image, quét lỗ hổng bằng Trivy và triển khai qua **GitHub Actions**.
@@ -102,17 +102,22 @@ Questify có hai mục tiêu chính:
 
 ## 🚀 Lộ trình triển khai đề xuất
 
-1. **Giai đoạn 1: MVP dạng modular monolith**
-   * Xây dựng các domain cốt lõi (Quest, XP, Gold, phần thưởng) trong một ứng dụng Spring Boot.
+1. **Giai đoạn 1: MVP với hai service độc lập**
+   * Xây dựng `quest-service` (Quest) và `user-service` (XP, Gold, phần thưởng) thành hai ứng dụng Spring Boot riêng ngay từ đầu.
+   * Tích hợp Outbox + Kafka cho trao thưởng và đồng bộ múi giờ ngay trong MVP. Quest báo hoàn thành sau khi lưu; số dư XP/Gold cập nhật sau khi `user-service` xử lý sự kiện.
+   * Dọn Outbox đã gửi sau 7 ngày tính từ `published_at`; giữ dấu vết chống trùng tối thiểu trong MVP.
    * Tạo giao diện React hoặc React Native cơ bản để tương tác với API.
 
-2. **Giai đoạn 2: Tách microservice và đóng gói bằng Docker**
-   * Tách ứng dụng thành `User/XP Service` và `Quest Service`.
-   * Thiết lập Spring Cloud Gateway và Docker Compose.
+2. **Giai đoạn 2: Đóng gói bằng Docker và API Gateway**
+   * Thiết lập Spring Cloud Gateway và Docker Compose cho hai service.
 
-3. **Giai đoạn 3: Xử lý hướng sự kiện và bất đồng bộ**
-   * Tích hợp Kafka cho các sự kiện bất đồng bộ (`QuestCompletedEvent` $\rightarrow$ `User XP Update` và `Notification`).
+3. **Giai đoạn 3: Mở rộng xử lý hướng sự kiện**
+   * Mở rộng các luồng Kafka đã có trong MVP, thêm Notification khi triển khai giai đoạn tương ứng.
 
 4. **Giai đoạn 4: Kubernetes và hạ tầng DevOps**
    * Viết Kubernetes manifest / Helm chart.
    * Thiết lập Prometheus, Grafana và các quy trình CI/CD tự động.
+
+## Trạng thái triển khai
+
+Repo hiện có tài liệu thiết kế, chưa có source code hoặc build. Các quyết định MVP và chính sách lưu sự kiện đã được ghi tại [mvp-discussion.md](docs/architecture/mvp-discussion.md). Bước tiếp theo là dựng khung hai service và lát cắt Quest ONCE; rà schema hạ tầng trước migration Liquibase.
